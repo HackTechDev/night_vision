@@ -1,8 +1,12 @@
--- nightvision: Effet de vision de nuit par joueur
+-- nightvision: Effet de vision de nuit par joueur + overlay HUD vert
 -- Auteur: Vous + ChatGPT ; Licence: MIT
 
 local storage = minetest.get_mod_storage()
 local states = {} -- [pname] = { expiry = <unix time> or nil }
+local hud_ids = {} -- [pname] = hud id
+
+-- Texture de l'overlay. À placer dans nightvision/textures/
+local HUD_TEX = "nightvision_overlay.png"
 
 local function trim(s)
   return (s:gsub("^%s+", ""):gsub("%s+$", ""))
@@ -15,11 +19,37 @@ local function get_player(name_or_player)
   return name_or_player
 end
 
+local function add_overlay(player)
+  if not player then return end
+  local name = player:get_player_name()
+  if hud_ids[name] then return end -- déjà présent
+  -- Image plein écran semi-transparente, sous le HUD par défaut
+  hud_ids[name] = player:hud_add({
+    hud_elem_type = "image",
+    position = {x = 0.5, y = 0.5},
+    alignment = {x = 0, y = 0},
+    scale = {x = -100, y = -100}, -- % de l'écran (x=-100 => 100% largeur)
+    text = HUD_TEX,
+    z_index = -400, -- catégorie "effets graphiques" (vignette, filtres)
+  })
+end
+
+local function remove_overlay(player)
+  if not player then return end
+  local name = player:get_player_name()
+  local id = hud_ids[name]
+  if id then
+    player:hud_remove(id)
+    hud_ids[name] = nil
+  end
+end
+
 local function enable(player, seconds)
   if not player then return false end
   local name = player:get_player_name()
   -- Forcer l’éclairage comme en plein jour
   player:override_day_night_ratio(1.0)
+  add_overlay(player)
   states[name] = { expiry = seconds and (os.time() + math.floor(seconds)) or nil }
   if states[name].expiry then
     storage:set_string(name, tostring(states[name].expiry))
@@ -34,6 +64,7 @@ local function disable(player)
   local name = player:get_player_name()
   -- Retirer l’override (retour au comportement normal)
   player:override_day_night_ratio(nil)
+  remove_overlay(player)
   states[name] = nil
   storage:set_string(name, "")
   return true
@@ -55,16 +86,23 @@ minetest.register_on_joinplayer(function(player)
   local name = player:get_player_name()
   local s = storage:get_string(name)
   if s == "" then return end
-  if s == "inf" then
-    enable(player, nil)
-  else
-    local expiry = tonumber(s)
+  local function restore_leftover(expiry)
     if expiry and expiry > os.time() then
       enable(player, expiry - os.time())
     else
       storage:set_string(name, "")
     end
   end
+  if s == "inf" then
+    enable(player, nil)
+  else
+    restore_leftover(tonumber(s))
+  end
+end)
+
+-- Nettoyage à la déconnexion (prudent)
+minetest.register_on_leaveplayer(function(player)
+  remove_overlay(player)
 end)
 
 -- Expiration automatique (si durée)
@@ -144,4 +182,3 @@ minetest.register_chatcommand("nv", {
 minetest.register_on_dieplayer(function(player)
   disable(player)
 end)
-
